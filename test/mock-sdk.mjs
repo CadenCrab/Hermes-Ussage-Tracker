@@ -27,6 +27,7 @@ export const icons = { Activity: () => h('svg') }
 
 export const COMPOSER_AREAS = { underside: 'composer.underside' }
 export const PALETTE_AREA = 'palette'
+export const PANES_AREA = 'panes'
 export const ROUTES_AREA = 'routes'
 export const SIDEBAR_NAV_AREA = 'sidebar.nav'
 export const STATUSBAR_AREAS = { left: 'statusBar.left', right: 'statusBar.right' }

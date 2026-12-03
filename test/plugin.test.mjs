@@ -58,6 +58,15 @@ test('headlineWindow: current provider vs tightest overall', () => {
   assert.equal(tight.window.remaining, 3)
 })
 
+test('migratePrefs: default bottom, old gauge-off maps to off, junk falls back', () => {
+  assert.equal(T.migratePrefs({}).position, 'bottom')
+  assert.equal(T.migratePrefs({ showComposerGauge: true }).position, 'bottom')
+  assert.equal(T.migratePrefs({ showComposerGauge: false }).position, 'off')
+  assert.equal(T.migratePrefs({ position: 'right', showComposerGauge: false }).position, 'right')
+  assert.equal(T.migratePrefs({ position: 'left' }).position, 'bottom')
+  assert.equal('showComposerGauge' in T.migratePrefs({ showComposerGauge: false }), false)
+})
+
 test('level / countdown formatting', () => {
   assert.equal(T.level(50, 20), 'ok')
   assert.equal(T.level(20, 20), 'warn')
@@ -101,7 +110,7 @@ test('register() wires every surface, polls, alerts and renders', async () => {
   let disposed = false
   const ctx = {
     source: 'plugin:hermes-usage-tracker',
-    register: c => { contributions.push(c); return () => {} },
+    register: c => { contributions.push(c); return () => { const i = contributions.indexOf(c); if (i >= 0) contributions.splice(i, 1) } },
     registerMany: cs => { contributions.push(...cs); return () => {} },
     registerSettingsPage: page => { contributions.push({ ...page, area: 'settings.plugins' }); return () => {} },
     onEvent: () => () => {},
@@ -137,6 +146,32 @@ test('register() wires every surface, polls, alerts and renders', async () => {
 
   const settings = renderToStaticMarkup(byArea('settings.plugins').render())
   assert.match(settings, /\[Current provider\]/)
+  assert.match(settings, /\[Bottom\] Right sidebar Off/)
+
+  // Default: bottom gauge, no pane.
+  assert.equal(byArea('panes'), undefined)
+
+  // Switch to the right sidebar: pane appears, bottom gauge goes away.
+  const settingsEl = byArea('settings.plugins').render()
+  const setPosition = v => settingsEl.props.store.setPrefs({ position: v })
+  setPosition('right')
+  const pane = byArea('panes')
+  assert.ok(pane, 'pane registered')
+  assert.deepEqual(pane.data, { placement: 'right', width: '300px' })
+  const paneHtml = renderToStaticMarkup(pane.render())
+  for (const s of ['Anthropic', 'OpenAI Codex', 'Open full tracker', '$12.50']) assert.ok(paneHtml.includes(s), s)
+  assert.equal(renderToStaticMarkup(byArea('composer.underside').render()), '')
+  assert.equal(storage.get('prefs').position, 'right')
+
+  // Off: neither.
+  setPosition('off')
+  assert.equal(byArea('panes'), undefined)
+  assert.equal(renderToStaticMarkup(byArea('composer.underside').render()), '')
+
+  // Back to bottom.
+  setPosition('bottom')
+  assert.equal(byArea('panes'), undefined)
+  assert.match(renderToStaticMarkup(byArea('composer.underside').render()), /15% left/)
 
   disposed = true
   for (const t of timers) { clearTimeout(t); clearInterval(t) }
