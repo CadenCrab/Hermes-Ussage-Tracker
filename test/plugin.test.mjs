@@ -1,0 +1,144 @@
+import { test } from 'node:test'
+import assert from 'node:assert/strict'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { fileURLToPath } from 'node:url'
+import { renderToStaticMarkup } from 'react-dom/server'
+import * as sdk from './mock-sdk.mjs'
+
+// Load the real plugin.js with its SDK import pointed at the mock.
+const here = fileURLToPath(new URL('.', import.meta.url))
+const src = readFileSync(new URL('../plugin.js', import.meta.url), 'utf8')
+  .replace("from '@hermes/plugin-sdk'", "from './mock-sdk.mjs'")
+writeFileSync(here + '.plugin.under-test.mjs', src)
+const mod = await import('./.plugin.under-test.mjs')
+const plugin = mod.default
+const T = mod.__test__
+
+const HOUR = 3600e3
+const now = Date.now()
+const iso = ms => new Date(ms).toISOString()
+
+const OPTIONS = {
+  providers: [
+    { slug: 'anthropic', name: 'Anthropic', is_current: true, authenticated: true,
+      usage: { windows: [
+        { label: 'Session (5h)', used_percent: 38, resets_at: iso(now + 2 * HOUR), scope: 'account' },
+        { label: 'Weekly', used_percent: 85, resets_at: iso(now + 50 * HOUR), scope: 'account' },
+        { label: 'Weekly (Opus)', used_percent: 12, resets_at: iso(now - HOUR), scope: 'model' } // rolled over
+      ] } },
+    { slug: 'openai-codex', name: 'OpenAI Codex', is_current: false, authenticated: true,
+      usage: { accounts: [
+        { id: 'a1', label: 'work', state: 'ready', windows: [{ label: '5h', used_percent: 97, resets_at: iso(now + HOUR) }] },
+        { id: 'a2', label: '', state: 'unknown', windows: [] }
+      ] } },
+    { slug: 'openrouter', name: 'OpenRouter', authenticated: true }, // no usage → hidden
+    { slug: 'gemini', name: 'Gemini', authenticated: false, usage: { windows: [{ label: 'x', used_percent: 1 }] } }
+  ]
+}
+
+test('normalizeProvider drops rolled-over windows and sorts tightest first', () => {
+  const p = T.normalizeProvider(OPTIONS.providers[0], now)
+  assert.deepEqual(p.windows.map(w => [w.label, w.remaining]), [['Weekly', 15], ['Session (5h)', 62]])
+  assert.equal(T.normalizeProvider(OPTIONS.providers[2], now), null)
+  assert.equal(T.normalizeProvider(OPTIONS.providers[3], now), null)
+})
+
+test('pooled accounts keep per-account windows and default labels', () => {
+  const p = T.normalizeProvider(OPTIONS.providers[1], now)
+  assert.equal(p.accounts.length, 2)
+  assert.equal(p.accounts[1].label, 'Account 2')
+  assert.equal(p.accounts[0].windows[0].remaining, 3)
+})
+
+test('headlineWindow: current provider vs tightest overall', () => {
+  const ps = OPTIONS.providers.map(r => T.normalizeProvider(r, now)).filter(Boolean)
+  assert.equal(T.headlineWindow(ps, 'current').window.label, 'Weekly')
+  const tight = T.headlineWindow(ps, 'tightest')
+  assert.equal(tight.provider.slug, 'openai-codex')
+  assert.equal(tight.window.remaining, 3)
+})
+
+test('level / countdown formatting', () => {
+  assert.equal(T.level(50, 20), 'ok')
+  assert.equal(T.level(20, 20), 'warn')
+  assert.equal(T.level(4, 20), 'critical')
+  assert.equal(T.fmtCountdown(now + 2 * HOUR + 5 * 60e3, now), '2h 5m')
+  assert.equal(T.fmtCountdown(now + 50 * HOUR, now), '2d 2h')
+  assert.equal(T.fmtCountdown(now + 10e3, now), 'now')
+})
+
+test('history thins to one point per 5 minutes and ages out', () => {
+  const ps = [T.normalizeProvider(OPTIONS.providers[0], now)]
+  let h = T.appendHistory({}, ps, now)
+  h = T.appendHistory(h, ps, now + 60e3) // within gap → replaces
+  assert.equal(h['anthropic::Weekly'].length, 1)
+  h = T.appendHistory(h, ps, now + 6 * 60e3)
+  assert.equal(h['anthropic::Weekly'].length, 2)
+  h = T.appendHistory(h, [], now + 8 * 24 * HOUR)
+  assert.deepEqual(h, {})
+})
+
+test('crossings fire once per window per reset per level', () => {
+  const ps = OPTIONS.providers.map(r => T.normalizeProvider(r, now)).filter(Boolean)
+  const first = T.crossings(ps, {}, 20)
+  assert.deepEqual(first.map(c => [c.window.label, c.level]).sort(), [['Weekly', 'warn'], ['work · 5h', 'critical']])
+  const seen = Object.fromEntries(first.map(c => [c.key, 1]))
+  assert.equal(T.crossings(ps, seen, 20).length, 0)
+})
+
+test('register() wires every surface, polls, alerts and renders', async () => {
+  sdk.responses['model.options'] = OPTIONS
+  sdk.responses['usage.bars'] = { available: true, plan_name: 'Plus', total_spendable_usd: 12.5,
+    subscription_remaining_usd: 10, topup_remaining_usd: 2.5,
+    plan_bar: { kind: 'plan', remaining_usd: 10, total_usd: 20, spent_usd: 10 } }
+  sdk.responses['session.account_usage'] = { lines: ['Session: 38% used'], nous_route: false }
+
+  const contributions = []
+  const disposers = []
+  const storage = new Map()
+  const notes = []
+  const timers = new Set()
+  let disposed = false
+  const ctx = {
+    source: 'plugin:hermes-usage-tracker',
+    register: c => { contributions.push(c); return () => {} },
+    registerMany: cs => { contributions.push(...cs); return () => {} },
+    registerSettingsPage: page => { contributions.push({ ...page, area: 'settings.plugins' }); return () => {} },
+    onEvent: () => () => {},
+    onDispose: fn => disposers.push(fn),
+    setTimeout: (fn, ms) => { if (disposed) return () => {}; const t = setTimeout(fn, ms); t.unref(); timers.add(t); return () => clearTimeout(t) },
+    setInterval: (fn, ms) => { if (disposed) return () => {}; const t = setInterval(fn, ms); t.unref(); timers.add(t); return () => clearInterval(t) },
+    storage: { get: (k, d) => (storage.has(k) ? storage.get(k) : d), set: (k, v) => storage.set(k, v), remove: k => storage.delete(k) },
+    os: { notify: n => { notes.push(n); return Promise.resolve(true) } }
+  }
+  globalThis.document = { head: { append() {} }, createElement: () => ({ dataset: {}, remove() {} }) }
+
+  plugin.register(ctx)
+  await new Promise(r => setTimeout(r, 50))
+
+  const areas = contributions.map(c => c.area).sort()
+  assert.deepEqual(areas, ['composer.underside', 'palette', 'palette', 'routes', 'settings.plugins', 'sidebar.nav', 'statusBar.right'])
+  assert.ok(sdk.requests.some(([m]) => m === 'model.options'))
+  assert.equal(notes.length, 2, 'two low-usage alerts')
+  assert.ok(storage.get('history')['anthropic::Weekly'])
+
+  const byArea = a => contributions.find(c => c.area === a)
+  const gauge = renderToStaticMarkup(byArea('composer.underside').render())
+  assert.match(gauge, /Anthropic/)
+  assert.match(gauge, /Weekly · 15% left/)
+
+  const chip = renderToStaticMarkup(byArea('statusBar.right').render())
+  assert.match(chip, /15%/)
+  assert.match(chip, /OpenAI Codex/)
+
+  sdk.host.state.focusedUsage.set({ calls: 3, input: 12000, output: 3400, total: 15400, context_percent: 41, cost_usd: 0.42 })
+  const page = renderToStaticMarkup(byArea('routes').render())
+  for (const s of ['Anthropic', 'Nous Portal', '$12.50', 'This chat', '15.4k', '41%']) assert.ok(page.includes(s), s)
+
+  const settings = renderToStaticMarkup(byArea('settings.plugins').render())
+  assert.match(settings, /\[Current provider\]/)
+
+  disposed = true
+  for (const t of timers) { clearTimeout(t); clearInterval(t) }
+  for (const d of disposers) d()
+})
