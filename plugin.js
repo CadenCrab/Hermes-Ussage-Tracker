@@ -30,6 +30,7 @@ import {
   icons,
   ListRow,
   PALETTE_AREA,
+  PANES_AREA,
   Popover,
   PopoverContent,
   PopoverTrigger,
@@ -49,7 +50,7 @@ const ROUTE = '/usage-tracker'
 
 const DEFAULT_PREFS = {
   pollSeconds: 60,
-  showComposerGauge: true,
+  position: 'bottom', // usage readout: 'bottom' (under the message box) | 'right' (right sidebar pane) | 'off'
   showStatusChip: true,
   alerts: true,
   alertPercent: 20, // notify when a window's REMAINING share drops to this or below
@@ -221,8 +222,19 @@ function crossings(providers, alreadyNotified, alertPercent) {
 
 // ─── store ──────────────────────────────────────────────────────────────────
 
+const POSITIONS = ['bottom', 'right', 'off']
+
+/** Stored prefs → current shape. v1 had an on/off `showComposerGauge`; it maps onto `position`. */
+function migratePrefs(stored) {
+  const { showComposerGauge, ...rest } = stored && typeof stored === 'object' ? stored : {}
+  const prefs = { ...DEFAULT_PREFS, ...rest }
+  if (!('position' in rest) && showComposerGauge === false) prefs.position = 'off'
+  if (!POSITIONS.includes(prefs.position)) prefs.position = DEFAULT_PREFS.position
+  return prefs
+}
+
 function createStore(ctx) {
-  const prefs = atom({ ...DEFAULT_PREFS, ...ctx.storage.get('prefs', {}) })
+  const prefs = atom(migratePrefs(ctx.storage.get('prefs', {})))
   const data = atom({ providers: [], nous: null, fetchedAt: null, error: null, loading: false })
   const history = atom(ctx.storage.get('history', {}))
   const tick = atom(Date.now()) // drives countdowns
@@ -334,6 +346,9 @@ const CSS = `
 .hut-pop{width:320px;display:flex;flex-direction:column;gap:10px;font-size:12px;color:var(--ui-text-primary)}
 .hut-pop .hut-row{grid-template-columns:96px 1fr auto;gap:8px}
 .hut-pop h3{margin:0;font-size:12px;font-weight:600}
+.hut-side{height:100%;overflow:auto;padding:12px}
+.hut-side .hut-pop{width:auto}
+.hut-side-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .hut-acct{display:flex;flex-direction:column;gap:6px;padding-left:10px;border-left:2px solid color-mix(in srgb,var(--ui-stroke-secondary) 50%,transparent)}
 `
 
@@ -609,7 +624,7 @@ function ComposerGauge({ store }) {
   const prefs = useValue(store.prefs)
   const data = useValue(store.data)
   const now = useNow(store)
-  if (!prefs.showComposerGauge) return null
+  if (prefs.position !== 'bottom') return null
   const hit = headlineWindow(data.providers, prefs.scope)
   if (!hit) return null
   const lvl = level(hit.window.remaining, prefs.alertPercent)
@@ -628,16 +643,47 @@ function ComposerGauge({ store }) {
   })
 }
 
+function SidebarPane({ store }) {
+  const data = useValue(store.data)
+  const prefs = useValue(store.prefs)
+  const hit = headlineWindow(data.providers, prefs.scope)
+  return jsx('div', {
+    className: 'hut-side',
+    children: jsxs('div', {
+      className: 'hut-pop',
+      children: [
+        jsxs('div', {
+          className: 'hut-side-head',
+          children: [
+            jsx('span', { className: 'hut-sub', children: hit ? `${hit.provider.name} · ${hit.window.label}: ${hit.window.remaining}% left` : 'Plan usage' }),
+            jsx(Button, { variant: 'ghost', size: 'xs', disabled: data.loading, onClick: () => void store.refreshNow(), children: data.loading ? '…' : 'Refresh' })
+          ]
+        }),
+        ...(data.providers.length
+          ? data.providers.map(p => jsx(ProviderCard, { store, provider: p, compact: true }, p.slug))
+          : [jsx('div', { className: 'hut-empty', children: data.fetchedAt ? 'No plan usage reported yet.' : 'Loading…' }, 'none')]),
+        data.nous && data.nous.total_spendable_usd !== undefined && data.nous.total_spendable_usd !== null
+          ? jsxs('div', { className: 'hut-sub', children: ['Nous Portal: ', jsx('b', { children: fmtUsd(data.nous.total_spendable_usd) }), ' spendable'] })
+          : null,
+        jsx(Button, { variant: 'outline', size: 'xs', onClick: () => host.navigate(ROUTE), children: 'Open full tracker' })
+      ]
+    })
+  })
+}
+
 function SettingsPage({ store }) {
   const prefs = useValue(store.prefs)
   return jsxs('div', {
     style: { display: 'flex', flexDirection: 'column', gap: 4 },
     children: [
-      jsx(ToggleRow, {
-        label: 'Gauge under the composer',
-        description: 'A one-line readout of the window you’ll hit first, below the message box. Works in both the redesigned and classic interface.',
-        checked: prefs.showComposerGauge,
-        onChange: on => store.setPrefs({ showComposerGauge: on })
+      jsx(ListRow, {
+        title: 'Usage readout position',
+        description: 'Bottom: one line under the message box. Right sidebar: a Usage panel in the right-hand column (drag its tab anywhere; closing it turns the plugin off — switch back here or in Capabilities → Plugins). Works in both the redesigned and classic interface.',
+        action: jsx(SegmentedControl, {
+          value: prefs.position,
+          onChange: v => store.setPrefs({ position: v }),
+          options: [{ id: 'bottom', label: 'Bottom' }, { id: 'right', label: 'Right sidebar' }, { id: 'off', label: 'Off' }]
+        })
       }),
       jsx(ToggleRow, {
         label: 'Status-bar chip',
@@ -689,7 +735,7 @@ function SettingsPage({ store }) {
 // ─── plugin ─────────────────────────────────────────────────────────────────
 
 export const __test__ = {
-  parseMs, liveWindows, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
+  parseMs, migratePrefs, liveWindows, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
 }
 
 export default {
@@ -713,7 +759,27 @@ export default {
     }
     void store.refresh().finally(schedule)
     let lastPoll = store.prefs.get().pollSeconds
-    const unsubPrefs = store.prefs.subscribe?.(p => { if (p.pollSeconds !== lastPoll) { lastPoll = p.pollSeconds; schedule() } })
+    // The right-sidebar pane exists only while that position is chosen.
+    let disposePane = null
+    const syncPane = position => {
+      if (position === 'right' && !disposePane) {
+        disposePane = ctx.register({
+          id: 'pane',
+          area: PANES_AREA,
+          title: 'Usage',
+          data: { placement: 'right', width: '300px' },
+          render: () => jsx(SidebarPane, { store })
+        })
+      } else if (position !== 'right' && disposePane) {
+        disposePane()
+        disposePane = null
+      }
+    }
+    const unsubPrefs = store.prefs.subscribe?.(p => {
+      if (p.pollSeconds !== lastPoll) { lastPoll = p.pollSeconds; schedule() }
+      syncPane(p.position)
+    })
+    if (typeof unsubPrefs !== 'function') syncPane(store.prefs.get().position)
     if (typeof unsubPrefs === 'function') ctx.onDispose(unsubPrefs)
 
     // Countdown clock (30s is plenty for minute-resolution labels).

@@ -15,11 +15,11 @@ own model picker uses, so it never handles your credentials.
 | Surface | Where it shows up |
 |---|---|
 | **Usage page** | A **Usage** button on the left rail (redesign) or the sidebar (classic). It has a card per provider with a bar per window, the reset time and countdown, and a sparkline of % used over the last 7 days. Pooled multi-account logins get one row per account. It also shows the Nous Portal $ balance, token, cost and context stats for the focused chat, and the raw `/usage` text for that chat's route. |
-| **Composer gauge** | One line under the message box, e.g. `Anthropic · Weekly · 15% left · resets in 2d 2h`. Click it to open the page. Works in both interfaces. |
+| **Usage readout** | Where the always-visible readout sits; choose it in Settings → **Usage readout position**. **Bottom** (the default) puts one line under the message box, e.g. `Anthropic · Weekly · 15% left · resets in 2d 2h`; click it to open the page. **Right sidebar** shows a Usage panel in the right-hand column with every provider's windows. You can drag its tab elsewhere. **Off** hides it. Works in both interfaces. |
 | **Status-bar chip** | A mini bar plus the % left. Click it for a popover with every provider. It sits in the bottom status bar in the classic interface. The redesign has no status bar, so there the chip appears in the rail's System popover (Advanced mode only). |
 | **Alerts** | A desktop notification and a toast when a window drops to your threshold (20% by default), and again near empty (5%). Each fires once per window per reset. |
 | **⌘K commands** | `Usage: Open tracker` and `Usage: Refresh now`. |
-| **Settings** | Under Settings → Plugins → Usage Tracker: turn the gauge and chip on or off, choose between current provider and tightest overall, set the alert threshold and refresh interval, and clear history. |
+| **Settings** | Under Settings → Plugins → Usage Tracker: choose where the readout sits (bottom, right sidebar or off), turn the chip on or off, choose between current provider and tightest overall, set the alert threshold and refresh interval, and clear history. |
 
 Colours come from the app's theme variables, so the plugin follows whatever theme or
 skin you use.
