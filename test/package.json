@@ -1,0 +1,7 @@
+{
+  "name": "hermes-usage-tracker-tests",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "react": "^19.0.0", "react-dom": "^19.0.0" }
+}
