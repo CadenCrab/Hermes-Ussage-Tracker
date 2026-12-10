@@ -36,9 +36,9 @@ const OPTIONS = {
   ]
 }
 
-test('normalizeProvider drops rolled-over windows and sorts tightest first', () => {
+test('normalizeProvider drops rolled-over windows and keeps a fixed order (session, weekly)', () => {
   const p = T.normalizeProvider(OPTIONS.providers[0], now)
-  assert.deepEqual(p.windows.map(w => [w.label, w.remaining]), [['Weekly', 15], ['Session (5h)', 62]])
+  assert.deepEqual(p.windows.map(w => [w.label, w.remaining]), [['Session (5h)', 62], ['Weekly', 15]])
   assert.equal(T.normalizeProvider(OPTIONS.providers[2], now), null)
   assert.equal(T.normalizeProvider(OPTIONS.providers[3], now), null)
 })
@@ -48,6 +48,37 @@ test('pooled accounts keep per-account windows and default labels', () => {
   assert.equal(p.accounts.length, 2)
   assert.equal(p.accounts[1].label, 'Account 2')
   assert.equal(p.accounts[0].windows[0].remaining, 3)
+})
+
+const claude = (slug, extra = {}) => ({ slug, name: 'Claude', is_current: false, authenticated: true,
+  usage: { windows: [
+    { label: 'Session (5h)', used_percent: 40, resets_at: iso(now + 2 * HOUR) },
+    { label: 'Weekly', used_percent: 20, resets_at: iso(now + 50 * HOUR) }
+  ] }, ...extra })
+
+test('duplicate windows inside one row collapse', () => {
+  const row = claude('anthropic')
+  row.usage.windows.push({ ...row.usage.windows[1] })
+  assert.equal(T.normalizeProvider(row, now).windows.length, 2)
+})
+
+test('same login listed twice in an account pool shows once, and a lone account is flattened', () => {
+  const w = claude('anthropic').usage.windows
+  const row = { slug: 'anthropic', name: 'Claude', authenticated: true,
+    usage: { accounts: [{ id: 'primary', label: 'me', windows: w }, { id: 'pool-1', label: 'me (pool)', windows: w }] } }
+  const p = T.normalizeProvider(row, now)
+  assert.equal(p.accounts, null)
+  assert.equal(p.windows.length, 2)
+})
+
+test('two provider rows with identical usage merge, preferring the in-use one', () => {
+  const a = T.normalizeProvider(claude('anthropic'), now)
+  const b = T.normalizeProvider(claude('claude-directsdk', { is_current: true }), now)
+  const merged = T.mergeProviders([a, b])
+  assert.equal(merged.length, 1)
+  assert.equal(merged[0].slug, 'claude-directsdk')
+  const other = T.normalizeProvider(claude('x', { usage: { windows: [{ label: 'Weekly', used_percent: 99, resets_at: iso(now + HOUR) }] } }), now)
+  assert.equal(T.mergeProviders([a, other]).length, 2)
 })
 
 test('headlineWindow: current provider vs tightest overall', () => {
