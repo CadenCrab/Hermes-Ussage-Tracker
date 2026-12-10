@@ -1,0 +1,15 @@
+# Changelog
+
+## 1.1.0
+
+- Fixed: one subscription showing as two cards (for example "Claude Code (subscription)" and "Anthropic"). Provider rows that report the same windows and reset times are merged; their history carries over.
+- Fixed: repeated windows and duplicate pooled accounts. A pool with a single account is shown as a plain card.
+- Fixed: glitchy graphs. Single-sample spikes in the history are no longer drawn.
+- Fixed: rows swapping places on every refresh. Windows now keep a fixed order (session, weekly, per-model).
+- Fixed: flicker during background refreshes.
+- New: if Hermes's cache briefly stops reporting a provider, its card stays up as "last known" for 15 minutes instead of disappearing.
+- Alerts and history now use live readings only.
+
+## 1.0.0
+
+- First release: usage page, composer readout, right-sidebar panel, status-bar chip, low-usage alerts, history sparklines, settings.
