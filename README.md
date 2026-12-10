@@ -28,12 +28,18 @@ skin you use.
 
 **One click.** With Hermes Desktop installed, open this link:
 
-```
-hermes://plugin/install?repo=CadenCrab/Hermes-Ussage-Tracker
-```
+[`hermes://plugin/install?repo=CadenCrab/Hermes-Ussage-Tracker`](hermes://plugin/install?repo=CadenCrab/Hermes-Ussage-Tracker)
 
-Leave **Desktop** ticked in the dialog. The repo is private, so this only works if
-your git can clone it. Otherwise use one of the options below.
+Leave **Desktop** ticked in the dialog and confirm. You can also use **Capabilities →
+Plugins → Install from Git** and paste `CadenCrab/Hermes-Ussage-Tracker`.
+
+## Update
+
+Installed from Git (the one-click link or Install from Git)? Open **Capabilities →
+Plugins** and press **Update all**, or switch on **Auto-update**. From a terminal:
+`hermes plugins update`. If you installed by copying the file, pull the repo and run the
+install script again, or open the one-click link with `&force=1` added to replace it.
+See [CHANGELOG.md](CHANGELOG.md) for what changed.
 
 **Script** (macOS / Linux, from a clone of this repo):
 
@@ -52,6 +58,20 @@ your git can clone it. Otherwise use one of the options below.
 of `~/.hermes` if you've set it. The app watches that folder and loads the plugin
 within a few seconds. If nothing appears, press ⌘K and run **Reload desktop plugins**,
 then check that the plugin is switched on under **Capabilities → Plugins**.
+
+## Troubleshooting
+
+- **Nothing shows up.** Check the plugin is on under **Capabilities → Plugins**, then press
+  ⌘K → **Reload desktop plugins**.
+- **"No plan usage to show yet".** Sign in to a subscription provider with `hermes model`
+  and send a message. Hermes reads usage in the background, so the first numbers can take a
+  minute.
+- **A card says "last known".** Hermes's cache stopped reporting that provider for a moment.
+  The tracker shows the last numbers it saw for up to 15 minutes.
+- **A graph looks odd.** Settings → Plugins → Usage Tracker → **Clear history** starts the
+  graphs fresh.
+- **Still stuck?** [Open an issue](https://github.com/CadenCrab/Hermes-Ussage-Tracker/issues)
+  and say which providers you have signed in.
 
 ## Where the numbers come from
 
@@ -89,3 +109,12 @@ Constraints from the SDK: the file is loaded without compiling, so the UI uses `
 calls instead of JSX syntax. Only `@hermes/plugin-sdk`, `react` and
 `react/jsx-runtime` can be imported. Colours must come from `var(--ui-*)` theme
 variables.
+
+## Contributing
+
+Issues and PRs are welcome. Run `cd test && npm install && npm test` before sending one.
+Release notes live in [CHANGELOG.md](CHANGELOG.md).
+
+## License
+
+[MIT](LICENSE)
