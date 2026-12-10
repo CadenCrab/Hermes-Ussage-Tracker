@@ -7,7 +7,7 @@ import * as sdk from './mock-sdk.mjs'
 
 // Load the real plugin.js with its SDK import pointed at the mock.
 const here = fileURLToPath(new URL('.', import.meta.url))
-const src = readFileSync(new URL('../plugin.js', import.meta.url), 'utf8')
+const src = readFileSync(new URL('../desktop/plugin.js', import.meta.url), 'utf8')
   .replace("from '@hermes/plugin-sdk'", "from './mock-sdk.mjs'")
 writeFileSync(here + '.plugin.under-test.mjs', src)
 const mod = await import('./.plugin.under-test.mjs')

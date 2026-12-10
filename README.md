@@ -6,7 +6,7 @@ windows for Claude, ChatGPT/Codex, Nous Portal, OpenRouter, and any other provid
 Hermes core can read. For each window you get how much is left, when it resets, a
 7-day history, and an alert before you run out.
 
-It is one `plugin.js` file built on the desktop plugin SDK (`@hermes/plugin-sdk`).
+It is one `desktop/plugin.js` file built on the desktop plugin SDK (`@hermes/plugin-sdk`).
 There's no build step and no Python backend. It reads the same gateway data the app's
 own model picker uses, so it never handles your credentials.
 
@@ -53,7 +53,7 @@ See [CHANGELOG.md](CHANGELOG.md) for what changed.
 ./install.ps1
 ```
 
-**By hand.** Copy `plugin.js` to
+**By hand.** Copy `desktop/plugin.js` to
 `~/.hermes/desktop-plugins/hermes-usage-tracker/plugin.js`. Use `$HERMES_HOME` instead
 of `~/.hermes` if you've set it. The app watches that folder and loads the plugin
 within a few seconds. If nothing appears, press ⌘K and run **Reload desktop plugins**,
@@ -101,7 +101,7 @@ The tests load the real `plugin.js` against a small mock of the SDK. They check 
 parsing and alert logic, then run `register()` and render every surface with
 `react-dom/server`.
 
-For live editing, symlink the repo's `plugin.js` into
+For live editing, symlink the repo's `desktop/plugin.js` into
 `~/.hermes/desktop-plugins/hermes-usage-tracker/`. Every save hot-reloads it in the
 app.
 
