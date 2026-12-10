@@ -99,6 +99,9 @@ test('despike removes a lone outlier but keeps real resets', () => {
   // 2-3 sample wide spikes that return to the same level are removed too
   assert.deepEqual(T.despike(pts([10, 10, 90, 85, 11, 12])).map(p => p[1]), [10, 10, 10, 11, 11, 12])
   assert.deepEqual(T.despike(pts([5, 6, 70, 72, 71, 6, 7])).map(p => p[1]), [5, 6, 6, 6, 6, 6, 7])
+  assert.deepEqual(T.despike(pts([4, 4, 100, 100, 100, 100, 100, 5, 5])).map(p => p[1]), [4, 4, 4, 4, 5, 5, 5, 5, 5])
+  // a ramp that ends in a reset (real) stays
+  assert.deepEqual(T.despike(pts([10, 40, 70, 95, 2, 3])).map(p => p[1]), [10, 40, 70, 95, 2, 3])
   // a real sustained jump stays
   assert.deepEqual(T.despike(pts([5, 6, 70, 72, 71, 73, 74])).map(p => p[1]), [5, 6, 70, 72, 71, 73, 74])
 })

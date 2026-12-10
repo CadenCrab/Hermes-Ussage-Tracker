@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.1.3
+
+- Fixed: longer glitch spikes (up to about 40 minutes) are filtered from the graphs. A climb that ends in a real reset is kept.
+
 ## 1.1.2
 
 - Fixed: short spikes (up to 3 samples) in the history graphs are now filtered out; real resets and sustained changes are kept.
