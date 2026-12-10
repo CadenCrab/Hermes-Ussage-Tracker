@@ -161,13 +161,13 @@ function mergeProviders(providers) {
 }
 
 /**
- * Remove short spikes (1-3 samples) that jump away from a steady level and come straight back,
+ * Remove short spikes (up to 8 samples, ~40 minutes) that jump away from a steady level and come straight back,
  * before drawing a sparkline. A sustained change (a real reset or climb) is kept.
  */
 function despike(series) {
   if (!series || series.length < 3) return series || []
   const out = series.map(pt => pt.slice())
-  const MAX_RUN = 3
+  const MAX_RUN = 8
   let i = 1
   while (i < out.length - 1) {
     let fixed = false
@@ -179,6 +179,8 @@ function despike(series) {
       let all = true
       for (let k = 0; k < len; k++) if (Math.abs(out[i + k][1] - mid) <= 20) { all = false; break }
       if (!all) continue
+      // a climb that ends in a reset is real usage, not a glitch: keep strictly rising runs of 3+
+      if (len >= 3 && out.slice(i, i + len).every((pt, k, run) => k === 0 || pt[1] > run[k - 1][1])) continue
       for (let k = 0; k < len; k++) out[i + k][1] = Math.round(a + ((c - a) * (k + 1)) / (len + 1))
       i += len
       fixed = true
