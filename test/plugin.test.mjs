@@ -96,6 +96,17 @@ test('despike removes a lone outlier but keeps real resets', () => {
   const pts = v => v.map((n, i) => [i, n])
   assert.deepEqual(T.despike(pts([10, 11, 95, 12, 13])).map(p => p[1]), [10, 11, 12, 12, 13])
   assert.deepEqual(T.despike(pts([80, 90, 5, 6, 8])).map(p => p[1]), [80, 90, 5, 6, 8])
+  // 2-3 sample wide spikes that return to the same level are removed too
+  assert.deepEqual(T.despike(pts([10, 10, 90, 85, 11, 12])).map(p => p[1]), [10, 10, 10, 11, 11, 12])
+  assert.deepEqual(T.despike(pts([5, 6, 70, 72, 71, 6, 7])).map(p => p[1]), [5, 6, 6, 6, 6, 6, 7])
+  // a real sustained jump stays
+  assert.deepEqual(T.despike(pts([5, 6, 70, 72, 71, 73, 74])).map(p => p[1]), [5, 6, 70, 72, 71, 73, 74])
+})
+
+test('empty Nous Portal payload does not make a card', () => {
+  assert.equal(T.hasNousData({ available: true }), false)
+  assert.equal(T.hasNousData({ available: true, total_spendable_usd: 0 }), true)
+  assert.equal(T.hasNousData({ available: true, plan_bar: { total_usd: 20, spent_usd: 5, remaining_usd: 15 } }), true)
 })
 
 test('headlineWindow: current provider vs tightest overall', () => {

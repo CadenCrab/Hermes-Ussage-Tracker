@@ -160,13 +160,31 @@ function mergeProviders(providers) {
   return out
 }
 
-/** Remove single-sample spikes (a lone read far from both neighbours) before drawing a sparkline. */
+/**
+ * Remove short spikes (1-3 samples) that jump away from a steady level and come straight back,
+ * before drawing a sparkline. A sustained change (a real reset or climb) is kept.
+ */
 function despike(series) {
   if (!series || series.length < 3) return series || []
   const out = series.map(pt => pt.slice())
-  for (let i = 1; i < series.length - 1; i++) {
-    const [a, b, c] = [series[i - 1][1], series[i][1], series[i + 1][1]]
-    if (Math.abs(a - c) <= 10 && Math.abs(b - (a + c) / 2) > 20) out[i][1] = Math.round((a + c) / 2)
+  const MAX_RUN = 3
+  let i = 1
+  while (i < out.length - 1) {
+    let fixed = false
+    for (let len = 1; len <= MAX_RUN && i + len < out.length; len++) {
+      const a = out[i - 1][1]
+      const c = out[i + len][1]
+      if (Math.abs(a - c) > 10) continue
+      const mid = (a + c) / 2
+      let all = true
+      for (let k = 0; k < len; k++) if (Math.abs(out[i + k][1] - mid) <= 20) { all = false; break }
+      if (!all) continue
+      for (let k = 0; k < len; k++) out[i + k][1] = Math.round(a + ((c - a) * (k + 1)) / (len + 1))
+      i += len
+      fixed = true
+      break
+    }
+    if (!fixed) i++
   }
   return out
 }
@@ -581,6 +599,14 @@ function ProviderCard({ store, provider, compact }) {
     : jsxs('section', { className: 'hut-card', children: [header, ...body] })
 }
 
+/** The Portal reports `available` even with nothing to show; skip the card then. */
+function hasNousData(nous) {
+  if (!nous) return false
+  const plan = nous.plan_bar
+  if (plan && plan.total_usd > 0) return true
+  return ['total_spendable_usd', 'subscription_remaining_usd', 'topup_remaining_usd'].some(k => Number.isFinite(Number(nous[k])) && nous[k] !== null) || Boolean(nous.renews_display || nous.renews_at)
+}
+
 function NousCard({ nous }) {
   const stat = (label, value) => value ? jsxs('div', { className: 'hut-stat', children: [jsx('span', { children: label }), jsx('b', { children: value })] }) : null
   const plan = nous.plan_bar
@@ -682,7 +708,7 @@ function UsagePage({ store }) {
           ]
         }),
         ...data.providers.map(p => jsx(ProviderCard, { store, provider: p }, p.slug)),
-        data.nous ? jsx(NousCard, { nous: data.nous }) : null,
+        data.nous && hasNousData(data.nous) ? jsx(NousCard, { nous: data.nous }) : null,
         !data.providers.length && !data.nous && data.fetchedAt
           ? jsx('section', {
               className: 'hut-card',
@@ -867,7 +893,7 @@ function SettingsPage({ store }) {
 // ─── plugin ─────────────────────────────────────────────────────────────────
 
 export const __test__ = {
-  parseMs, migratePrefs, liveWindows, mergeProviders, despike, dedupeAccounts, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
+  parseMs, migratePrefs, liveWindows, mergeProviders, despike, hasNousData, dedupeAccounts, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
 }
 
 export default {

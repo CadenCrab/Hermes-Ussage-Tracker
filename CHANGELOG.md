@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.2
+
+- Fixed: short spikes (up to 3 samples) in the history graphs are now filtered out; real resets and sustained changes are kept.
+- Fixed: an empty Nous Portal card when the Portal reports no balance.
+
 ## 1.1.1
 
 - Packaging: added `plugin.yaml` and moved the plugin to `desktop/plugin.js` so it passes `hermes plugins validate` and can be listed in the Hermes plugin catalog. No behaviour change.
