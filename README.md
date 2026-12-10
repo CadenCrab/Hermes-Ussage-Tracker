@@ -10,6 +10,8 @@ It is one `desktop/plugin.js` file built on the desktop plugin SDK (`@hermes/plu
 There's no build step and no Python backend. It reads the same gateway data the app's
 own model picker uses, so it never handles your credentials.
 
+![The Usage page: a card per provider with a bar per window, reset countdowns and a history sparkline](docs/images/usage-page.png)
+
 ## What you get
 
 | Surface | Where it shows up |
