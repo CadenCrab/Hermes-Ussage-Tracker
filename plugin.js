@@ -134,22 +134,51 @@ function dedupeAccounts(accounts) {
   })
 }
 
+/** Same label set and reset times (within 2 min) — the same subscription read twice, whatever the used % says. */
+function sameUsage(a, b) {
+  if (!a.length || a.length !== b.length) return false
+  return a.every(w => b.some(x => x.label === w.label &&
+    (w.resetMs === null || x.resetMs === null ? w.resetMs === x.resetMs : Math.abs(w.resetMs - x.resetMs) <= 120000)))
+}
+
 /**
- * Collapse provider rows that report the very same usage (e.g. a Claude login surfacing
- * under two provider slugs). Prefers the in-use row, then the first seen.
+ * Collapse provider rows that report the same usage (e.g. a Claude login surfacing as both
+ * "Claude Code (subscription)" and "Anthropic"). Prefers the in-use row, then the first seen;
+ * the survivor remembers the other slugs (`aliases`) so their history sparklines carry over.
  */
 function mergeProviders(providers) {
-  const bySig = new Map()
+  const flatOf = p => (p.accounts ? p.accounts.flatMap(a => a.windows) : p.windows)
   const out = []
   for (const p of providers) {
-    const flat = p.accounts ? p.accounts.flatMap(a => a.windows) : p.windows
-    const sig = flat.length ? windowsFingerprint(flat) : null
-    if (!sig) { out.push(p); continue }
-    const at = bySig.get(sig)
-    if (at === undefined) { bySig.set(sig, out.length); out.push(p); continue }
-    if (p.isCurrent && !out[at].isCurrent) out[at] = p
+    const flat = flatOf(p)
+    const at = flat.length ? out.findIndex(q => sameUsage(flatOf(q), flat)) : -1
+    if (at < 0) { out.push(p); continue }
+    const keep = p.isCurrent && !out[at].isCurrent ? p : out[at]
+    const drop = keep === p ? out[at] : p
+    out[at] = { ...keep, aliases: [...new Set([...(keep.aliases || []), drop.slug, ...(drop.aliases || [])])].filter(x => x !== keep.slug) }
   }
   return out
+}
+
+/** Remove single-sample spikes (a lone read far from both neighbours) before drawing a sparkline. */
+function despike(series) {
+  if (!series || series.length < 3) return series || []
+  const out = series.map(pt => pt.slice())
+  for (let i = 1; i < series.length - 1; i++) {
+    const [a, b, c] = [series[i - 1][1], series[i][1], series[i + 1][1]]
+    if (Math.abs(a - c) <= 10 && Math.abs(b - (a + c) / 2) > 20) out[i][1] = Math.round((a + c) / 2)
+  }
+  return out
+}
+
+/** Longest history among a provider's slug and its merged aliases. */
+function seriesFor(history, provider, label) {
+  let best = null
+  for (const slug of [provider.slug, ...(provider.aliases || [])]) {
+    const s = history[`${slug}::${label}`]
+    if (s && (!best || s.length > best.length)) best = s
+  }
+  return best
 }
 
 /** Normalise one `model.options` provider row into what the UI draws, or null if it reports nothing. */
@@ -536,8 +565,8 @@ function ProviderCard({ store, provider, compact }) {
     for (const w of p.windows) {
       body.push(jsx(WindowRow, { w, warnAt: alertPercent, now }, w.label))
       if (!compact) {
-        const series = history[`${p.slug}::${w.label}`]
-        if (series && series.length > 1) body.push(jsx(Sparkline, { series }, `${w.label}-spark`))
+        const series = despike(seriesFor(history, p, w.label))
+        if (series.length > 1) body.push(jsx(Sparkline, { series }, `${w.label}-spark`))
       }
     }
   }
@@ -838,7 +867,7 @@ function SettingsPage({ store }) {
 // ─── plugin ─────────────────────────────────────────────────────────────────
 
 export const __test__ = {
-  parseMs, migratePrefs, liveWindows, mergeProviders, dedupeAccounts, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
+  parseMs, migratePrefs, liveWindows, mergeProviders, despike, dedupeAccounts, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
 }
 
 export default {

@@ -81,6 +81,23 @@ test('two provider rows with identical usage merge, preferring the in-use one', 
   assert.equal(T.mergeProviders([a, other]).length, 2)
 })
 
+test('merge tolerates small differences in used % and keeps history aliases', () => {
+  const a = T.normalizeProvider(claude('anthropic'), now)
+  const bRow = claude('claude-code', { is_current: true, name: 'Claude Code (subscription)' })
+  bRow.usage.windows[0].used_percent = 41
+  bRow.usage.windows[1].resets_at = iso(now + 50 * HOUR + 30e3)
+  const m = T.mergeProviders([a, T.normalizeProvider(bRow, now)])
+  assert.equal(m.length, 1)
+  assert.equal(m[0].name, 'Claude Code (subscription)')
+  assert.deepEqual(m[0].aliases, ['anthropic'])
+})
+
+test('despike removes a lone outlier but keeps real resets', () => {
+  const pts = v => v.map((n, i) => [i, n])
+  assert.deepEqual(T.despike(pts([10, 11, 95, 12, 13])).map(p => p[1]), [10, 11, 12, 12, 13])
+  assert.deepEqual(T.despike(pts([80, 90, 5, 6, 8])).map(p => p[1]), [80, 90, 5, 6, 8])
+})
+
 test('headlineWindow: current provider vs tightest overall', () => {
   const ps = OPTIONS.providers.map(r => T.normalizeProvider(r, now)).filter(Boolean)
   assert.equal(T.headlineWindow(ps, 'current').window.label, 'Weekly')
