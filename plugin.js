@@ -85,7 +85,100 @@ function liveWindows(windows, nowMs = Date.now()) {
       scope: w.scope === 'model' ? 'model' : 'account'
     }))
     .filter(w => w.resetMs === null || w.resetMs > nowMs)
-    .sort((a, b) => a.remaining - b.remaining)
+    .filter(dedupeBy(w => `${w.label}|${w.used}|${w.resetMs === null ? '' : Math.round(w.resetMs / 60000)}`))
+    .sort(compareWindows)
+}
+
+/** Array.filter predicate that keeps the first item per key. */
+function dedupeBy(keyOf) {
+  const seen = new Set()
+  return item => {
+    const k = keyOf(item)
+    if (seen.has(k)) return false
+    seen.add(k)
+    return true
+  }
+}
+
+/** Fixed display order (short session, weekly, per-model, other) so rows never swap places as numbers move. */
+function windowRank(w) {
+  const l = w.label.toLowerCase()
+  if (w.scope === 'model') return 3
+  if (/5\s*h|session|hour/.test(l)) return 0
+  if (/week|7\s*d/.test(l)) return 1
+  return 2
+}
+
+function compareWindows(a, b) {
+  return windowRank(a) - windowRank(b) || a.label.localeCompare(b.label)
+}
+
+/** Identity of what a window list reports, used to spot the same subscription listed twice. */
+function windowsFingerprint(windows) {
+  return windows
+    .map(w => `${w.label}|${w.used}|${w.resetMs === null ? '' : Math.round(w.resetMs / 60000)}`)
+    .sort()
+    .join(';')
+}
+
+/** Drop accounts that are the same login listed twice (same id, or identical non-empty usage). */
+function dedupeAccounts(accounts) {
+  const seenIds = new Set()
+  const seenPrints = new Set()
+  return accounts.filter(a => {
+    const print = a.windows.length ? windowsFingerprint(a.windows) : null
+    if (seenIds.has(a.id) || (print && seenPrints.has(print))) return false
+    seenIds.add(a.id)
+    if (print) seenPrints.add(print)
+    return true
+  })
+}
+
+/** Same label set and reset times (within 2 min) — the same subscription read twice, whatever the used % says. */
+function sameUsage(a, b) {
+  if (!a.length || a.length !== b.length) return false
+  return a.every(w => b.some(x => x.label === w.label &&
+    (w.resetMs === null || x.resetMs === null ? w.resetMs === x.resetMs : Math.abs(w.resetMs - x.resetMs) <= 120000)))
+}
+
+/**
+ * Collapse provider rows that report the same usage (e.g. a Claude login surfacing as both
+ * "Claude Code (subscription)" and "Anthropic"). Prefers the in-use row, then the first seen;
+ * the survivor remembers the other slugs (`aliases`) so their history sparklines carry over.
+ */
+function mergeProviders(providers) {
+  const flatOf = p => (p.accounts ? p.accounts.flatMap(a => a.windows) : p.windows)
+  const out = []
+  for (const p of providers) {
+    const flat = flatOf(p)
+    const at = flat.length ? out.findIndex(q => sameUsage(flatOf(q), flat)) : -1
+    if (at < 0) { out.push(p); continue }
+    const keep = p.isCurrent && !out[at].isCurrent ? p : out[at]
+    const drop = keep === p ? out[at] : p
+    out[at] = { ...keep, aliases: [...new Set([...(keep.aliases || []), drop.slug, ...(drop.aliases || [])])].filter(x => x !== keep.slug) }
+  }
+  return out
+}
+
+/** Remove single-sample spikes (a lone read far from both neighbours) before drawing a sparkline. */
+function despike(series) {
+  if (!series || series.length < 3) return series || []
+  const out = series.map(pt => pt.slice())
+  for (let i = 1; i < series.length - 1; i++) {
+    const [a, b, c] = [series[i - 1][1], series[i][1], series[i + 1][1]]
+    if (Math.abs(a - c) <= 10 && Math.abs(b - (a + c) / 2) > 20) out[i][1] = Math.round((a + c) / 2)
+  }
+  return out
+}
+
+/** Longest history among a provider's slug and its merged aliases. */
+function seriesFor(history, provider, label) {
+  let best = null
+  for (const slug of [provider.slug, ...(provider.aliases || [])]) {
+    const s = history[`${slug}::${label}`]
+    if (s && (!best || s.length > best.length)) best = s
+  }
+  return best
 }
 
 /** Normalise one `model.options` provider row into what the UI draws, or null if it reports nothing. */
@@ -101,7 +194,8 @@ function normalizeProvider(row, nowMs = Date.now()) {
         windows: liveWindows(a.windows, nowMs)
       }))
     : null
-  const windows = accounts ? [] : liveWindows(usage.windows, nowMs)
+  const uniqueAccounts = accounts ? dedupeAccounts(accounts) : null
+  const windows = uniqueAccounts ? [] : liveWindows(usage.windows, nowMs)
   let limit = null
   if (row.limit && row.limit.scope === 'account') {
     const resetMs = parseMs(row.limit.resets_at)
@@ -112,14 +206,25 @@ function normalizeProvider(row, nowMs = Date.now()) {
       .filter(m => m.resetMs !== null && m.resetMs > nowMs)
     if (models.length) limit = { scope: 'models', models }
   }
-  if (!windows.length && !accounts && !limit) return null
+  if (uniqueAccounts && uniqueAccounts.length === 1 && !limit && uniqueAccounts[0].windows.length) {
+    return {
+      slug: String(row.slug || ''),
+      name: String(row.name || row.slug || 'Provider'),
+      isCurrent: Boolean(row.is_current),
+      authType: row.auth_type || null,
+      windows: uniqueAccounts[0].windows,
+      accounts: null,
+      limit
+    }
+  }
+  if (!windows.length && !uniqueAccounts && !limit) return null
   return {
     slug: String(row.slug || ''),
     name: String(row.name || row.slug || 'Provider'),
     isCurrent: Boolean(row.is_current),
     authType: row.auth_type || null,
     windows,
-    accounts,
+    accounts: uniqueAccounts,
     limit
   }
 }
@@ -265,9 +370,29 @@ function createStore(ctx) {
     ctx.storage.set('notified', notified)
   }
 
-  const refresh = () => {
+  const STALE_MS = 15 * 60 * 1000
+  const lastSeen = new Map() // slug -> { provider, at }
+
+  /** Providers the cache briefly stopped reporting stay on screen (marked stale) instead of blinking out. */
+  const withStale = (providers, now, authedSlugs) => {
+    for (const p of providers) lastSeen.set(p.slug, { provider: p, at: now })
+    const kept = []
+    for (const [slug, { provider, at }] of lastSeen) {
+      if (providers.some(p => p.slug === slug)) continue
+      if (!authedSlugs.has(slug) || now - at > STALE_MS) { lastSeen.delete(slug); continue }
+      const windows = provider.windows.filter(w => w.resetMs === null || w.resetMs > now)
+      const accounts = provider.accounts
+        ? provider.accounts.map(a => ({ ...a, windows: a.windows.filter(w => w.resetMs === null || w.resetMs > now) }))
+        : null
+      if (!windows.length && !(accounts && accounts.some(a => a.windows.length))) { lastSeen.delete(slug); continue }
+      kept.push({ ...provider, windows, accounts, stale: true })
+    }
+    return [...providers, ...kept]
+  }
+
+  const refresh = ({ silent = false } = {}) => {
     if (inflight) return inflight
-    data.set({ ...data.get(), loading: true })
+    if (!silent) data.set({ ...data.get(), loading: true })
     inflight = (async () => {
       try {
         const [options, bars] = await Promise.all([
@@ -275,15 +400,21 @@ function createStore(ctx) {
           host.request('usage.bars', {}).catch(() => null)
         ])
         const now = Date.now()
-        const providers = (options?.providers || []).map(r => normalizeProvider(r, now)).filter(Boolean)
+        const rows = options?.providers || []
+        const authedSlugs = new Set(rows.filter(r => r && r.authenticated !== false).map(r => String(r.slug || '')))
+        const fresh = mergeProviders(rows.map(r => normalizeProvider(r, now)).filter(Boolean))
+        const providers = mergeProviders(withStale(fresh, now, authedSlugs))
         providers.sort((a, b) => Number(b.isCurrent) - Number(a.isCurrent) || a.name.localeCompare(b.name))
         const nous = bars && bars.available ? bars : null
         data.set({ providers, nous, fetchedAt: now, error: null, loading: false })
-        const h = appendHistory(history.get(), providers, now)
+        // alerts and history only trust live reads, never carried-over stale rows
+        const live = providers.filter(p => !p.stale)
+        const h = appendHistory(history.get(), live, now)
         history.set(h)
         ctx.storage.set('history', h)
-        maybeAlert(providers)
+        maybeAlert(live)
       } catch (error) {
+        // keep showing the last good numbers; just flag the failed refresh
         data.set({ ...data.get(), error: String(error?.message || error), loading: false })
       } finally {
         inflight = null
@@ -294,7 +425,7 @@ function createStore(ctx) {
 
   // `model.options` answers from cache and warms it in the background, so a
   // forced refresh asks once more a few seconds later to pick up the new read.
-  const refreshNow = () => refresh().then(() => new Promise(r => ctx.setTimeout(r, 6000))).then(refresh)
+  const refreshNow = () => refresh().then(() => new Promise(r => ctx.setTimeout(r, 6000))).then(() => refresh({ silent: true }))
 
   const clearHistory = () => {
     history.set({})
@@ -413,6 +544,7 @@ function ProviderCard({ store, provider, compact }) {
     children: [
       p.name,
       p.isCurrent ? jsx('span', { className: 'hut-pill', children: 'in use' }) : null,
+      p.stale ? jsx('span', { className: 'hut-pill', title: 'Hermes has not refreshed this provider recently; showing the last known numbers', children: 'last known' }) : null,
       limited ? jsx('span', { className: 'hut-pill hut-bad', children: p.limit.resetMs ? `limited · back ${fmtClock(p.limit.resetMs, now)}` : 'limited' }) : null
     ]
   })
@@ -433,8 +565,8 @@ function ProviderCard({ store, provider, compact }) {
     for (const w of p.windows) {
       body.push(jsx(WindowRow, { w, warnAt: alertPercent, now }, w.label))
       if (!compact) {
-        const series = history[`${p.slug}::${w.label}`]
-        if (series && series.length > 1) body.push(jsx(Sparkline, { series }, `${w.label}-spark`))
+        const series = despike(seriesFor(history, p, w.label))
+        if (series.length > 1) body.push(jsx(Sparkline, { series }, `${w.label}-spark`))
       }
     }
   }
@@ -533,7 +665,7 @@ function AccountLines() {
 function UsagePage({ store }) {
   const data = useValue(store.data)
   const now = useNow(store)
-  useEffect(() => { void store.refresh() }, [])
+  useEffect(() => { void store.refresh({ silent: !!store.data.get().fetchedAt }) }, [])
   const ago = data.fetchedAt ? fmtCountdown(now + (now - data.fetchedAt), now) : null
   const updated = ago === null ? 'Loading…' : ago === 'now' ? 'Updated just now' : `Updated ${ago} ago`
   return jsx('div', {
@@ -735,7 +867,7 @@ function SettingsPage({ store }) {
 // ─── plugin ─────────────────────────────────────────────────────────────────
 
 export const __test__ = {
-  parseMs, migratePrefs, liveWindows, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
+  parseMs, migratePrefs, liveWindows, mergeProviders, despike, dedupeAccounts, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
 }
 
 export default {
@@ -755,7 +887,7 @@ export default {
     let cancelPoll = () => {}
     const schedule = () => {
       cancelPoll()
-      cancelPoll = ctx.setTimeout(() => { void store.refresh().finally(schedule) }, Math.max(15, store.prefs.get().pollSeconds) * 1000)
+      cancelPoll = ctx.setTimeout(() => { void store.refresh({ silent: true }).finally(schedule) }, Math.max(15, store.prefs.get().pollSeconds) * 1000)
     }
     void store.refresh().finally(schedule)
     let lastPoll = store.prefs.get().pollSeconds
@@ -793,7 +925,7 @@ export default {
     }
     ctx.onEvent('message.complete', afterTurn)
     // Gateway reconnects / profile switches change what's signed in.
-    ctx.onEvent('gateway.ready', () => void store.refresh())
+    ctx.onEvent('gateway.ready', () => void store.refresh({ silent: true }))
 
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: ROUTE }, render: () => jsx(UsagePage, { store }) },
