@@ -235,6 +235,20 @@ test('register() wires every surface, polls, alerts and renders', async () => {
   assert.equal(byArea('panes'), undefined)
   assert.match(renderToStaticMarkup(byArea('composer.underside').render()), /15% left/)
 
+  // "In use" follows the focused chat: switching chats re-reads model.options for that session.
+  sdk.host.state.focusedSessionId.set('sess-opus')
+  await new Promise(r => setTimeout(r, 50))
+  assert.deepEqual(sdk.requests.filter(([m]) => m === 'model.options').at(-1)[1], { session_id: 'sess-opus' })
+
+  // An unknown session falls back to the config default instead of failing the refresh.
+  sdk.responses['model.options'] = params => { if (params.session_id) throw new Error('unknown session'); return OPTIONS }
+  sdk.host.state.focusedSessionId.set('sess-gone')
+  await new Promise(r => setTimeout(r, 50))
+  assert.deepEqual(sdk.requests.filter(([m]) => m === 'model.options').at(-1)[1], {})
+  assert.match(renderToStaticMarkup(byArea('composer.underside').render()), /Anthropic/)
+  sdk.responses['model.options'] = OPTIONS
+  sdk.host.state.focusedSessionId.set(null)
+
   disposed = true
   for (const t of timers) { clearTimeout(t); clearInterval(t) }
   for (const d of disposers) d()

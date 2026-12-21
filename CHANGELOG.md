@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.1.4
+
+- Fixed: the "in use" provider (and the chip / gauge in Current provider mode) followed the config default model instead of the chat you are in. A chat switched to another provider, e.g. Claude Opus while the default is ChatGPT/Codex, showed the default's usage. The tracker now asks `model.options` about the focused chat's session and re-reads when you switch chats.
+- Fixed: a provider kept from an earlier read ("last known") is never marked "in use".
+
 ## 1.1.3
 
 - Fixed: longer glitch spikes (up to about 40 minutes) are filtered from the graphs. A climb that ends in a real reset is kept.
