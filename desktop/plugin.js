@@ -494,8 +494,9 @@ const CSS = `
 .hut-stat b{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums}
 .hut-lines{margin:0;white-space:pre-wrap;font-family:var(--font-mono,ui-monospace,monospace);font-size:11.5px;color:var(--ui-text-secondary)}
 .hut-empty{color:var(--ui-text-tertiary);line-height:1.5}
-.hut-pop{width:320px;display:flex;flex-direction:column;gap:10px;font-size:12px;color:var(--ui-text-primary)}
-.hut-pop .hut-row{grid-template-columns:96px 1fr auto;gap:8px}
+.hut-pop{width:400px;max-width:calc(100vw - 40px);box-sizing:border-box;display:flex;flex-direction:column;gap:10px;font-size:12px;color:var(--ui-text-primary)}
+.hut-pop .hut-row{grid-template-columns:104px minmax(60px,1fr) auto;gap:10px}
+.hut-pop .hut-r small{white-space:nowrap}
 .hut-pop h3{margin:0;font-size:12px;font-weight:600}
 .hut-side{height:100%;overflow:auto;padding:12px}
 .hut-side .hut-pop{width:auto}
@@ -760,6 +761,8 @@ function StatusChip({ store }) {
       jsx(PopoverContent, {
         side: 'top',
         align: 'end',
+        collisionPadding: 12,
+        style: { width: 'auto', maxWidth: 'calc(100vw - 24px)' },
         children: jsxs('div', {
           className: 'hut-pop',
           children: [
