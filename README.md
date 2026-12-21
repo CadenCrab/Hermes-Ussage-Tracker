@@ -21,7 +21,7 @@ own model picker uses, so it never handles your credentials.
 | **Status-bar chip** | A mini bar plus the % left. Click it for a popover with every provider. It sits in the bottom status bar in the classic interface. The redesign has no status bar, so there the chip appears in the rail's System popover (Advanced mode only). |
 | **Alerts** | A desktop notification and a toast when a window drops to your threshold (20% by default), and again near empty (5%). Each fires once per window per reset. |
 | **⌘K commands** | `Usage: Open tracker` and `Usage: Refresh now`. |
-| **Settings** | Under Settings → Plugins → Usage Tracker: choose where the readout sits (bottom, right sidebar or off), turn the chip on or off, choose between current provider and tightest overall, set the alert threshold and refresh interval, and clear history. |
+| **Settings** | Under Settings → Plugins → Usage Tracker: choose where the readout sits (bottom, right sidebar or off), turn the chip on or off, choose between current provider and tightest overall, show percentages as % left or % used, set the alert threshold and refresh interval, and clear history. |
 
 Colours come from the app's theme variables, so the plugin follows whatever theme or
 skin you use.

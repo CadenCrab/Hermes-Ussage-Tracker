@@ -129,6 +129,17 @@ test('migratePrefs: default bottom, old gauge-off maps to off, junk falls back',
   assert.equal('showComposerGauge' in T.migratePrefs({ showComposerGauge: false }), false)
 })
 
+test('show mode: left vs used, junk falls back to left', () => {
+  const w = { used: 37, remaining: 63 }
+  assert.equal(T.pctText(w), '63% left')
+  assert.equal(T.pctText(w, 'left'), '63% left')
+  assert.equal(T.pctText(w, 'used'), '37% used')
+  assert.equal(T.shownPct(w, 'used'), 37)
+  assert.equal(T.migratePrefs({}).show, 'left')
+  assert.equal(T.migratePrefs({ show: 'used' }).show, 'used')
+  assert.equal(T.migratePrefs({ show: 'spent' }).show, 'left')
+})
+
 test('level / countdown formatting', () => {
   assert.equal(T.level(50, 20), 'ok')
   assert.equal(T.level(20, 20), 'warn')
@@ -233,6 +244,18 @@ test('register() wires every surface, polls, alerts and renders', async () => {
   // Back to bottom.
   setPosition('bottom')
   assert.equal(byArea('panes'), undefined)
+  assert.match(renderToStaticMarkup(byArea('composer.underside').render()), /15% left/)
+
+  // Show as % used: every readout counts up instead of down; the bar is unchanged.
+  assert.match(renderToStaticMarkup(byArea('settings.plugins').render()), /\[% left\] % used/)
+  settingsEl.props.store.setPrefs({ show: 'used' })
+  assert.match(renderToStaticMarkup(byArea('composer.underside').render()), /Weekly · 85% used/)
+  const usedChip = renderToStaticMarkup(byArea('statusBar.right').render())
+  assert.match(usedChip, />85%</)
+  assert.match(usedChip, /Session \(5h\)[\s\S]*38% used/)
+  assert.doesNotMatch(usedChip, /% left/)
+  assert.equal(storage.get('prefs').show, 'used')
+  settingsEl.props.store.setPrefs({ show: 'left' })
   assert.match(renderToStaticMarkup(byArea('composer.underside').render()), /15% left/)
 
   // "In use" follows the focused chat: switching chats re-reads model.options for that session.

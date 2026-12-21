@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.2.0
+
+- New: Settings → **Show percentages as** switches every readout between **% left** (the default, counts down) and **% used** (counts up, like Claude Code's usage page). This covers the chip, the gauge under the message box, the sidebar, the cards, notifications and the palette command. Bars and alert thresholds are unchanged: bars always fill with usage, and alerts still trigger on what is left.
+
 ## 1.1.4
 
 - Fixed: the "in use" provider (and the chip / gauge in Current provider mode) followed the config default model instead of the chat you are in. A chat switched to another provider, e.g. Claude Opus while the default is ChatGPT/Codex, showed the default's usage. The tracker now asks `model.options` about the focused chat's session and re-reads when you switch chats.

@@ -54,7 +54,8 @@ const DEFAULT_PREFS = {
   showStatusChip: true,
   alerts: true,
   alertPercent: 20, // notify when a window's REMAINING share drops to this or below
-  scope: 'current' // chip/gauge: 'current' provider, or 'tightest' across every provider
+  scope: 'current', // chip/gauge: 'current' provider, or 'tightest' across every provider
+  show: 'left' // percentages: 'left' (remaining) or 'used' (like Claude Code's usage page)
 }
 
 const HISTORY_MAX_POINTS = 2016 // ~7 days at one point / 5 min
@@ -348,6 +349,17 @@ function crossings(providers, alreadyNotified, alertPercent) {
 // ─── store ──────────────────────────────────────────────────────────────────
 
 const POSITIONS = ['bottom', 'right', 'off']
+const SHOW_MODES = ['left', 'used']
+
+/** The number a readout shows for a window: what's left, or what's used. Bars always fill with used. */
+function shownPct(w, show = 'left') {
+  return show === 'used' ? w.used : w.remaining
+}
+
+/** "63% left" or "37% used". */
+function pctText(w, show = 'left') {
+  return `${shownPct(w, show)}% ${show === 'used' ? 'used' : 'left'}`
+}
 
 /** Stored prefs → current shape. v1 had an on/off `showComposerGauge`; it maps onto `position`. */
 function migratePrefs(stored) {
@@ -355,6 +367,7 @@ function migratePrefs(stored) {
   const prefs = { ...DEFAULT_PREFS, ...rest }
   if (!('position' in rest) && showComposerGauge === false) prefs.position = 'off'
   if (!POSITIONS.includes(prefs.position)) prefs.position = DEFAULT_PREFS.position
+  if (!SHOW_MODES.includes(prefs.show)) prefs.show = DEFAULT_PREFS.show
   return prefs
 }
 
@@ -380,7 +393,7 @@ function createStore(ctx) {
       notified[c.key] = Date.now()
       const reset = c.window.resetMs ? ` Resets ${fmtClock(c.window.resetMs)} (in ${fmtCountdown(c.window.resetMs)}).` : ''
       const title = c.level === 'critical' ? `${c.provider.name}: almost out` : `${c.provider.name}: running low`
-      const body = `${c.window.label}: ${c.window.remaining}% left.${reset}`
+      const body = `${c.window.label}: ${pctText(c.window, p.show)}.${reset}`
       Promise.resolve(ctx.os?.notify?.({ title, body, onActivate: () => host.navigate(ROUTE) })).catch(() => {})
       host.notify({ kind: c.level === 'critical' ? 'error' : 'warning', title, message: body })
     }
@@ -523,7 +536,7 @@ function Bar({ pct, lvl, mini }) {
   })
 }
 
-function WindowRow({ w, warnAt, now }) {
+function WindowRow({ w, warnAt, now, show }) {
   const lvl = level(w.remaining, warnAt)
   const reset = w.resetMs ? `resets ${fmtClock(w.resetMs, now)} · ${fmtCountdown(w.resetMs, now)}` : 'no reset reported'
   return jsxs('div', {
@@ -531,7 +544,7 @@ function WindowRow({ w, warnAt, now }) {
     children: [
       jsx('span', { className: 'hut-l', title: w.scope === 'model' ? 'Caps one model family only' : 'Account-wide', children: w.label }),
       jsx(Bar, { pct: w.used, lvl }),
-      jsxs('span', { className: 'hut-r', children: [`${w.remaining}% left`, jsx('small', { children: reset })] })
+      jsxs('span', { className: 'hut-r', children: [pctText(w, show), jsx('small', { children: reset })] })
     ]
   })
 }
@@ -558,7 +571,7 @@ function Sparkline({ series }) {
 }
 
 function ProviderCard({ store, provider, compact }) {
-  const { alertPercent } = useValue(store.prefs)
+  const { alertPercent, show } = useValue(store.prefs)
   const history = useValue(store.history)
   const now = useNow(store)
   const p = provider
@@ -579,14 +592,14 @@ function ProviderCard({ store, provider, compact }) {
         children: [
           jsxs('div', { className: 'hut-sub', children: [a.label, ' · ', a.state, a.state === 'limited' && a.resetMs ? ` until ${fmtClock(a.resetMs, now)}` : ''] }),
           ...(a.windows.length
-            ? a.windows.map(w => jsx(WindowRow, { w, warnAt: alertPercent, now }, w.label))
+            ? a.windows.map(w => jsx(WindowRow, { w, warnAt: alertPercent, now, show }, w.label))
             : [jsx('div', { className: 'hut-empty', children: 'No live usage reported for this account yet.' }, 'none')])
         ]
       }, a.id))
     }
   } else {
     for (const w of p.windows) {
-      body.push(jsx(WindowRow, { w, warnAt: alertPercent, now }, w.label))
+      body.push(jsx(WindowRow, { w, warnAt: alertPercent, now, show }, w.label))
       if (!compact) {
         const series = despike(seriesFor(history, p, w.label))
         if (series.length > 1) body.push(jsx(Sparkline, { series }, `${w.label}-spark`))
@@ -641,7 +654,8 @@ function NousCard({ nous }) {
   })
 }
 
-function SessionCard() {
+function SessionCard({ store }) {
+  const { show } = useValue(store.prefs)
   const usage = useValue(host.state.focusedUsage)
   const model = useValue(host.state.model)
   if (!usage) return null
@@ -661,7 +675,7 @@ function SessionCard() {
           stat('Context', ctxPct),
           usage.cost_usd ? stat('Est. cost', fmtUsd(usage.cost_usd)) : null,
           Number.isFinite(usage.cache_hit_pct) ? stat('Cache hits', `${Math.round(usage.cache_hit_pct)}%`) : null,
-          usage.plan_gauge ? stat(usage.plan_gauge.label || 'Plan', `${clampPct(100 - usage.plan_gauge.used_bp / 100)}% left`) : null
+          usage.plan_gauge ? stat(usage.plan_gauge.label || 'Plan', (u => pctText({ used: u, remaining: 100 - u }, show))(clampPct(usage.plan_gauge.used_bp / 100))) : null
         ]
       })
     ]
@@ -723,7 +737,7 @@ function UsagePage({ store }) {
               })
             })
           : null,
-        jsx(SessionCard, {}),
+        jsx(SessionCard, { store }),
         jsx(AccountLines, {})
       ]
     })
@@ -731,7 +745,7 @@ function UsagePage({ store }) {
 }
 
 function ChipLabel({ store, hit }) {
-  const { alertPercent } = useValue(store.prefs)
+  const { alertPercent, show } = useValue(store.prefs)
   const now = useNow(store)
   if (!hit) return jsxs('span', { style: { display: 'inline-flex', alignItems: 'center', gap: 6 }, children: [icons.Activity ? jsx(icons.Activity, { size: 12 }) : null, 'usage'] })
   const lvl = level(hit.window.remaining, alertPercent)
@@ -739,7 +753,7 @@ function ChipLabel({ store, hit }) {
     style: { display: 'inline-flex', alignItems: 'center', gap: 6 },
     children: [
       jsx(Bar, { pct: hit.window.used, lvl, mini: true }),
-      `${hit.window.remaining}%`,
+      `${shownPct(hit.window, show)}%`,
       hit.window.resetMs ? jsx('span', { style: { opacity: 0.7 }, children: fmtCountdown(hit.window.resetMs, now) }) : null
     ]
   })
@@ -751,7 +765,7 @@ function StatusChip({ store }) {
   const [open, setOpen] = useState(false)
   if (!prefs.showStatusChip) return null
   const hit = headlineWindow(data.providers, prefs.scope)
-  const tip = hit ? `${hit.provider.name} · ${hit.window.label}: ${hit.window.remaining}% left` : 'Plan usage'
+  const tip = hit ? `${hit.provider.name} · ${hit.window.label}: ${pctText(hit.window, prefs.show)}` : 'Plan usage'
   return jsxs(Popover, {
     open,
     onOpenChange: setOpen,
@@ -800,7 +814,7 @@ function ComposerGauge({ store }) {
       onClick: () => host.navigate(ROUTE),
       children: [
         jsx(Bar, { pct: hit.window.used, lvl, mini: true }),
-        jsxs('span', { children: [jsx('b', { children: hit.provider.name }), ` · ${hit.window.label} · ${hit.window.remaining}% left${reset}`] })
+        jsxs('span', { children: [jsx('b', { children: hit.provider.name }), ` · ${hit.window.label} · ${pctText(hit.window, prefs.show)}${reset}`] })
       ]
     })
   })
@@ -818,7 +832,7 @@ function SidebarPane({ store }) {
         jsxs('div', {
           className: 'hut-side-head',
           children: [
-            jsx('span', { className: 'hut-sub', children: hit ? `${hit.provider.name} · ${hit.window.label}: ${hit.window.remaining}% left` : 'Plan usage' }),
+            jsx('span', { className: 'hut-sub', children: hit ? `${hit.provider.name} · ${hit.window.label}: ${pctText(hit.window, prefs.show)}` : 'Plan usage' }),
             jsx(Button, { variant: 'ghost', size: 'xs', disabled: data.loading, onClick: () => void store.refreshNow(), children: data.loading ? '…' : 'Refresh' })
           ]
         }),
@@ -863,6 +877,15 @@ function SettingsPage({ store }) {
           options: [{ id: 'current', label: 'Current provider' }, { id: 'tightest', label: 'Tightest overall' }]
         })
       }),
+      jsx(ListRow, {
+        title: 'Show percentages as',
+        description: 'Left counts down to zero (63% left). Used counts up to 100% (37% used), like Claude Code’s usage page. Alerts still trigger on what’s left.',
+        action: jsx(SegmentedControl, {
+          value: prefs.show,
+          onChange: v => store.setPrefs({ show: v }),
+          options: [{ id: 'left', label: '% left' }, { id: 'used', label: '% used' }]
+        })
+      }),
       jsx(ToggleRow, {
         label: 'Low-usage alerts',
         description: 'A desktop notification when a window drops to the threshold below, and again near empty. Once per window per reset.',
@@ -898,7 +921,7 @@ function SettingsPage({ store }) {
 // ─── plugin ─────────────────────────────────────────────────────────────────
 
 export const __test__ = {
-  parseMs, migratePrefs, liveWindows, mergeProviders, despike, hasNousData, dedupeAccounts, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, DEFAULT_PREFS
+  parseMs, migratePrefs, liveWindows, mergeProviders, despike, hasNousData, dedupeAccounts, normalizeProvider, headlineWindow, level, fmtCountdown, appendHistory, crossings, shownPct, pctText, DEFAULT_PREFS
 }
 
 export default {
@@ -985,7 +1008,7 @@ export default {
           keywords: ['usage', 'quota', 'refresh'],
           run: () => void store.refreshNow().then(() => {
             const hit = headlineWindow(store.data.get().providers, 'tightest')
-            host.notify({ kind: 'info', message: hit ? `${hit.provider.name} · ${hit.window.label}: ${hit.window.remaining}% left` : 'No plan usage reported.' })
+            host.notify({ kind: 'info', message: hit ? `${hit.provider.name} · ${hit.window.label}: ${pctText(hit.window, store.prefs.get().show)}` : 'No plan usage reported.' })
           })
         }
       }
