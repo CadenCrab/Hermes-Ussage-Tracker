@@ -405,7 +405,7 @@ function createStore(ctx) {
         ? provider.accounts.map(a => ({ ...a, windows: a.windows.filter(w => w.resetMs === null || w.resetMs > now) }))
         : null
       if (!windows.length && !(accounts && accounts.some(a => a.windows.length))) { lastSeen.delete(slug); continue }
-      kept.push({ ...provider, windows, accounts, stale: true })
+      kept.push({ ...provider, windows, accounts, isCurrent: false, stale: true })
     }
     return [...providers, ...kept]
   }
@@ -415,8 +415,11 @@ function createStore(ctx) {
     if (!silent) data.set({ ...data.get(), loading: true })
     inflight = (async () => {
       try {
+        // Ask about the focused chat's route: without a session_id, `is_current`
+        // reflects the config default model, not the model this chat is using.
+        const sid = host.state.focusedSessionId?.get?.() || null
         const [options, bars] = await Promise.all([
-          host.request('model.options', {}),
+          (sid ? host.request('model.options', { session_id: sid }).catch(() => host.request('model.options', {})) : host.request('model.options', {})),
           host.request('usage.bars', {}).catch(() => null)
         ])
         const now = Date.now()
@@ -954,6 +957,14 @@ export default {
     ctx.onEvent('message.complete', afterTurn)
     // Gateway reconnects / profile switches change what's signed in.
     ctx.onEvent('gateway.ready', () => void store.refresh({ silent: true }))
+    // Switching chats can switch provider: re-read so "in use" follows the focused chat.
+    let lastSid = host.state.focusedSessionId?.get?.() || null
+    const unsubSid = host.state.focusedSessionId?.listen?.(sid => {
+      if ((sid || null) === lastSid) return
+      lastSid = sid || null
+      void store.refresh({ silent: true })
+    })
+    if (typeof unsubSid === 'function') ctx.onDispose(unsubSid)
 
     ctx.registerMany([
       { id: 'page', area: ROUTES_AREA, data: { path: ROUTE }, render: () => jsx(UsagePage, { store }) },
